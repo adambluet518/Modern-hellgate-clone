@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hellgate – Modern Open World</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { overflow: hidden; background: #000; font-family: 'Segoe UI', system-ui, sans-serif; }
+  #ui {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    pointer-events: none; color: #e8e0d0;
+  }
+  #crosshair {
+    position: absolute; top: 50%; left: 50%; width: 8px; height: 8px;
+    margin: -4px 0 0 -4px; border: 2px solid rgba(255,180,80,0.9);
+    border-radius: 50%; box-shadow: 0 0 6px #ff8800;
+  }
+  #hud {
+    position: absolute; bottom: 20px; left: 20px;
+    background: rgba(10,8,5,0.75); padding: 12px 18px;
+    border: 1px solid #5a4030; border-radius: 6px;
+    font-size: 14px; line-height: 1.5;
+  }
+  #story {
+    position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+    max-width: 640px; text-align: center;
+    background: rgba(5,3,2,0.85); padding: 16px 24px;
+    border: 1px solid #8b4513; border-radius: 8px;
+    font-size: 15px; line-height: 1.45; display: none;
+  }
+  #story.visible { display: block; }
+  #controls {
+    position: absolute; top: 20px; right: 20px;
+    background: rgba(10,8,5,0.7); padding: 10px 14px;
+    border-radius: 6px; font-size: 12px; opacity: 0.85;
+  }
+  #loading {
+    position: absolute; inset: 0; background: #0a0805;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    color: #c9a86c; font-size: 18px; z-index: 10;
+  }
+  #loading.hidden { display: none; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<div id="loading">Loading Hellgate…</div>
+<div id="ui">
+  <div id="crosshair"></div>
+  <div id="hud">
+    <div>Health: <span id="hp">100</span></div>
+    <div>Mode: <span id="mode">Walk</span></div>
+    <div>Objective: Find the Hellgate and close it</div>
+  </div>
+  <div id="story"></div>
+  <div id="controls">
+    WASD – Move<br>
+    Mouse – Look<br>
+    Space – Jump / Climb<br>
+    F – Toggle Fly/Glide<br>
+    Left Click – Shoot<br>
+    Esc – Release mouse
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+
+// ========== CONFIG ==========
+const WORLD_SIZE = 400;
+const GRAVITY = -28;
+const JUMP_FORCE = 11;
+const WALK_SPEED = 12;
+const RUN_SPEED = 22;
+const FLY_SPEED = 28;
+const GLIDE_DRAG = 0.992;
+const CLIMB_SPEED = 8;
+
+// ========== SCENE SETUP ==========
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a120c);
+scene.fog = new THREE.FogExp2(0x2a1c14, 0.012);
+
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 800);
+camera.position.set(0, 5, 12);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+// Lights
+const hemi = new THREE.HemisphereLight(0xffe0b0, 0x1a1008, 0.55);
+scene.add(hemi);
+
+const sun = new THREE.DirectionalLight(0xffaa66, 1.4);
+sun.position.set(40, 80, 30);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 10;
+sun.shadow.camera.far = 250;
+sun.shadow.camera.left = sun.shadow.camera.bottom = -80;
+sun.shadow.camera.right = sun.shadow.camera.top = 80;
+scene.add(sun);
+
+const point = new THREE.PointLight(0xff4400, 1.2, 40);
+point.position.set(0, 8, 0);
+scene.add(point);
+
+// ========== GROUND + RUINS ==========
+const groundGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 64, 64);
+const groundMat = new THREE.MeshStandardMaterial({ 
+  color: 0x3a2a1a, 
+  roughness: 0.95,
+  metalness: 0.05
+});
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// Simple height variation
+const pos = ground.geometry.attributes.position;
+for (let i = 0; i < pos.count; i++) {
+  const x = pos.getX(i), z = pos.getZ(i);
+  pos.setY(i, Math.sin(x * 0.05) * Math.cos(z * 0.04) * 1.8 + Math.random() * 0.4);
+}
+pos.needsUpdate = true;
+ground.geometry.computeVertexNormals();
+
+// Ruined buildings / walls (climbable)
+const ruins = [];
+function addRuin(x, z, w, h, d, color = 0x4a3a2a) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.9 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, h / 2, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.userData.isClimbable = true;
+  scene.add(mesh);
+  ruins.push(mesh);
+  return mesh;
+}
+
+// Scattered ruins
+for (let i = 0; i < 35; i++) {
+  const x = (Math.random() - 0.5) * WORLD_SIZE * 0.85;
+  const z = (Math.random() - 0.5) * WORLD_SIZE * 0.85;
+  if (Math.hypot(x, z) < 25) continue;
+  const w = 4 + Math.random() * 10;
+  const h = 6 + Math.random() * 18;
+  const d = 3 + Math.random() * 8;
+  addRuin(x, z, w, h, d);
+}
+
+// Central Hellgate structure (placeholder)
+const gateBase = addRuin(0, -60, 18, 4, 12, 0x2a1510);
+const gatePillarL = addRuin(-7, -60, 3, 22, 3, 0x1a0a05);
+const gatePillarR = addRuin(7, -60, 3, 22, 3, 0x1a0a05);
+const gateTop = addRuin(0, -60, 18, 3, 3, 0x3a2010);
+gateTop.position.y = 22;
+
+// Hellgate glow
+const gateLight = new THREE.PointLight(0xff2200, 3, 50);
+gateLight.position.set(0, 12, -60);
+scene.add(gateLight);
+
+const gateGeo = new THREE.PlaneGeometry(10, 16);
+const gateMat = new THREE.MeshBasicMaterial({ 
+  color: 0xff3300, 
+  transparent: true, 
+  opacity: 0.45,
+  side: THREE.DoubleSide
+});
+const gatePlane = new THREE.Mesh(gateGeo, gateMat);
+gatePlane.position.set(0, 12, -60);
+scene.add(gatePlane);
+
+// ========== PLAYER ==========
+const player = {
+  position: new THREE.Vector3(0, 5, 15),
+  velocity: new THREE.Vector3(),
+  onGround: false,
+  climbing: false,
+  flying: false,
+  health: 100,
+  height: 1.7,
+  radius: 0.4
+};
+
+let playerMesh = null;
+const loader = new GLTFLoader();
+
+function createPlaceholder(name, color, size = 1) {
+  const group = new THREE.Group();
+  const geo = new THREE.BoxGeometry(size * 0.6, size * 1.6, size * 0.5);
+  const mat = new THREE.MeshStandardMaterial({ color });
+  const body = new THREE.Mesh(geo, mat);
+  body.castShadow = true;
+  group.add(body);
+
+  // Label
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 28px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(name, 128, 42);
+  const tex = new THREE.CanvasTexture(canvas);
+  const labelMat = new THREE.SpriteMaterial({ map: tex });
+  const label = new THREE.Sprite(labelMat);
+  label.scale.set(2.5, 0.6, 1);
+  label.position.y = size * 1.2;
+  group.add(label);
+
+  return group;
+}
+
+// Try load player model, else placeholder
+loader.load('player.glb', (gltf) => {
+  playerMesh = gltf.scene;
+  playerMesh.scale.set(1.1, 1.1, 1.1);
+  playerMesh.traverse(c => { if (c.isMesh) { c.castShadow = true; } });
+  scene.add(playerMesh);
+}, undefined, () => {
+  playerMesh = createPlaceholder('PLAYER', 0x4488ff, 1);
+  scene.add(playerMesh);
+});
+
+// ========== MONSTERS (placeholders) ==========
+const monsters = [];
+function spawnMonster(x, z) {
+  let mesh;
+  loader.load('monster.glb', (gltf) => {
+    mesh = gltf.scene;
+    mesh.scale.set(1.3, 1.3, 1.3);
+    mesh.position.set(x, 0, z);
+    mesh.traverse(c => { if (c.isMesh) c.castShadow = true; });
+    scene.add(mesh);
+    monsters.push({ mesh, hp: 40, pos: new THREE.Vector3(x, 0, z) });
+  }, undefined, () => {
+    mesh = createPlaceholder('MONSTER', 0xaa2222, 1.2);
+    mesh.position.set(x, 0.8, z);
+    scene.add(mesh);
+    monsters.push({ mesh, hp: 40, pos: new THREE.Vector3(x, 0.8, z) });
+  });
+}
+
+for (let i = 0; i < 12; i++) {
+  const angle = Math.random() * Math.PI * 2;
+  const r = 30 + Math.random() * 80;
+  spawnMonster(Math.cos(angle) * r, Math.sin(angle) * r);
+}
+
+// ========== CONTROLS ==========
+const keys = {};
+const controls = new PointerLockControls(camera, document.body);
+
+document.addEventListener('click', () => {
+  if (!controls.isLocked) controls.lock();
+});
+document.addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyF') toggleFly(); });
+document.addEventListener('keyup', e => { keys[e.code] = false; });
+
+function toggleFly() {
+  player.flying = !player.flying;
+  document.getElementById('mode').textContent = player.flying ? 'FLY / GLIDE' : 'Walk';
+  if (player.flying) player.velocity.y = Math.max(player.velocity.y, 4);
+}
+
+// Shooting
+const bolts = [];
+document.addEventListener('mousedown', e => {
+  if (!controls.isLocked || e.button !== 0) return;
+  const dir = new THREE.Vector3();
+  camera.getWorldDirection(dir);
+  const bolt = new THREE.Mesh(
+    new THREE.SphereGeometry(0.15, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffaa00 })
+  );
+  bolt.position.copy(camera.position).add(dir.clone().multiplyScalar(1.5));
+  bolt.userData.vel = dir.multiplyScalar(60);
+  bolt.userData.life = 2.5;
+  scene.add(bolt);
+  bolts.push(bolt);
+});
+
+// ========== PHYSICS / UPDATE ==========
+const clock = new THREE.Clock();
+const raycaster = new THREE.Raycaster();
+const down = new THREE.Vector3(0, -1, 0);
+const forward = new THREE.Vector3();
+
+function getGroundHeight(x, z) {
+  // Approximate from plane (simple for now)
+  return Math.sin(x * 0.05) * Math.cos(z * 0.04) * 1.8 + 0.2;
+}
+
+function updatePlayer(dt) {
+  const speed = player.flying ? FLY_SPEED : (keys['ShiftLeft'] ? RUN_SPEED : WALK_SPEED);
+  const move = new THREE.Vector3();
+
+  if (keys['KeyW']) move.z -= 1;
+  if (keys['KeyS']) move.z += 1;
+  if (keys['KeyA']) move.x -= 1;
+  if (keys['KeyD']) move.x += 1;
+
+  if (move.lengthSq() > 0) {
+    move.normalize();
+    // Camera-relative
+    const camDir = new THREE.Vector3();
+    camera.getWorldDirection(camDir);
+    camDir.y = 0; camDir.normalize();
+    const right = new THREE.Vector3().crossVectors(camDir, new THREE.Vector3(0,1,0));
+    const worldMove = new THREE.Vector3()
+      .addScaledVector(camDir, -move.z)
+      .addScaledVector(right, move.x)
+      .multiplyScalar(speed * dt);
+
+    if (player.flying) {
+      player.velocity.x += worldMove.x * 3;
+      player.velocity.z += worldMove.z * 3;
+      if (keys['Space']) player.velocity.y += 18 * dt;
+      if (keys['ControlLeft']) player.velocity.y -= 18 * dt;
+    } else {
+      player.velocity.x = worldMove.x / dt * 0.85;
+      player.velocity.z = worldMove.z / dt * 0.85;
+    }
+  } else if (!player.flying) {
+    player.velocity.x *= 0.85;
+    player.velocity.z *= 0.85;
+  }
+
+  // Gravity / fly physics
+  if (player.flying) {
+    player.velocity.y *= GLIDE_DRAG;
+    player.velocity.x *= GLIDE_DRAG;
+    player.velocity.z *= GLIDE_DRAG;
+    // soft terminal
+    if (player.velocity.y < -8) player.velocity.y = -8;
+  } else {
+    player.velocity.y += GRAVITY * dt;
+  }
+
+  // Climbing check
+  player.climbing = false;
+  if (!player.flying && (keys['Space'] || keys['KeyW'])) {
+    const dir = new THREE.Vector3();
+    camera.getWorldDirection(dir);
+    dir.y = 0; dir.normalize();
+    raycaster.set(player.position.clone().add(new THREE.Vector3(0, 0.8, 0)), dir);
+    const hits = raycaster.intersectObjects(ruins);
+    if (hits.length && hits[0].distance < 1.1) {
+      player.climbing = true;
+      player.velocity.y = CLIMB_SPEED;
+      player.velocity.x *= 0.3;
+      player.velocity.z *= 0.3;
+    }
+  }
+
+  // Jump
+  if (keys['Space'] && player.onGround && !player.flying && !player.climbing) {
+    player.velocity.y = JUMP_FORCE;
+    player.onGround = false;
+  }
+
+  // Integrate
+  player.position.addScaledVector(player.velocity, dt);
+
+  // Ground collision
+  const gh = getGroundHeight(player.position.x, player.position.z);
+  if (player.position.y < gh + player.height * 0.5) {
+    player.position.y = gh + player.height * 0.5;
+    player.velocity.y = Math.max(0, player.velocity.y);
+    player.onGround = true;
+    if (player.flying) player.flying = false; // land cancels fly
+    document.getElementById('mode').textContent = 'Walk';
+  } else {
+    player.onGround = false;
+  }
+
+  // Keep in world
+  player.position.x = THREE.MathUtils.clamp(player.position.x, -WORLD_SIZE/2+5, WORLD_SIZE/2-5);
+  player.position.z = THREE.MathUtils.clamp(player.position.z, -WORLD_SIZE/2+5, WORLD_SIZE/2-5);
+
+  // Camera follow (third person-ish)
+  const idealOffset = new THREE.Vector3(0, 2.2, 6);
+  idealOffset.applyQuaternion(camera.quaternion);
+  idealOffset.y = 2.2;
+  const targetCam = player.position.clone().add(idealOffset);
+  camera.position.lerp(targetCam, 1 - Math.pow(0.001, dt));
+
+  // Keep looking roughly at player height
+  const lookAt = player.position.clone();
+  lookAt.y += 1.2;
+  // (PointerLock already handles rotation)
+
+  if (playerMesh) {
+    playerMesh.position.copy(player.position);
+    playerMesh.position.y -= player.height * 0.45;
+    // face movement
+    if (player.velocity.lengthSq() > 0.5) {
+      const angle = Math.atan2(player.velocity.x, player.velocity.z);
+      playerMesh.rotation.y = THREE.MathUtils.lerp(playerMesh.rotation.y, angle, 0.15);
+    }
+  }
+}
+
+function updateBolts(dt) {
+  for (let i = bolts.length - 1; i >= 0; i--) {
+    const b = bolts[i];
+    b.position.addScaledVector(b.userData.vel, dt);
+    b.userData.life -= dt;
+    if (b.userData.life <= 0) {
+      scene.remove(b);
+      bolts.splice(i, 1);
+      continue;
+    }
+    // hit monsters
+    for (const m of monsters) {
+      if (m.hp <= 0) continue;
+      if (b.position.distanceTo(m.mesh.position) < 1.8) {
+        m.hp -= 20;
+        scene.remove(b);
+        bolts.splice(i, 1);
+        if (m.hp <= 0) {
+          scene.remove(m.mesh);
+        }
+        break;
+      }
+    }
+  }
+}
+
+function updateMonsters(dt) {
+  for (const m of monsters) {
+    if (m.hp <= 0) continue;
+    const toPlayer = player.position.clone().sub(m.mesh.position);
+    toPlayer.y = 0;
+    if (toPlayer.length() < 40) {
+      toPlayer.normalize().multiplyScalar(4 * dt);
+      m.mesh.position.add(toPlayer);
+      m.mesh.lookAt(player.position.x, m.mesh.position.y, player.position.z);
+    }
+  }
+}
+
+// ========== STORY ==========
+const storyLines = [
+  "Year 2038. London burns. The Hellgate opened and the demons poured through.",
+  "You are one of the last survivors still fighting from the ruins.",
+  "Reach the Hellgate in the distance and close it before the city is lost forever.",
+  "Use F to fly/glide. Climb walls by walking into them and holding Space.",
+  "Good luck, Templar."
+];
+let storyIndex = 0;
+function showStory() {
+  const el = document.getElementById('story');
+  if (storyIndex < storyLines.length) {
+    el.textContent = storyLines[storyIndex++];
+    el.classList.add('visible');
+    setTimeout(() => {
+      el.classList.remove('visible');
+      setTimeout(showStory, 800);
+    }, 4500);
+  }
+}
+
+// ========== AUDIO (optional) ==========
+const audio = new Audio();
+audio.loop = true;
+audio.volume = 0.35;
+['music.mp3', 'music.ogg', 'music.mp4', 'bgm.mp3'].forEach(src => {
+  // try common names – browser will only play the first that exists
+});
+audio.src = 'music.mp3';
+document.addEventListener('click', () => { audio.play().catch(()=>{}); }, { once: true });
+
+// ========== MAIN LOOP ==========
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if (controls.isLocked) {
+    updatePlayer(dt);
+    updateBolts(dt);
+    updateMonsters(dt);
+  }
+
+  // Gate pulse
+  gateMat.opacity = 0.35 + Math.sin(Date.now() * 0.003) * 0.15;
+  gateLight.intensity = 2.5 + Math.sin(Date.now() * 0.004) * 1.2;
+
+  renderer.render(scene, camera);
+}
+
+// Start
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+document.getElementById('loading').classList.add('hidden');
+showStory();
+animate();
+
+console.log('%cHellgate ready', 'color:#ff8800; font-size:14px');
+console.log('Drop player.glb, monster.glb, music.mp3 next to index.html to replace placeholders');
+</script>
+</body>
+</html>
