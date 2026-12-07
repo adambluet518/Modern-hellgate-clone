@@ -78,7 +78,6 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 
-// ========== CONFIG ==========
 const WORLD_SIZE = 400;
 const GRAVITY = -28;
 const JUMP_FORCE = 11;
@@ -88,7 +87,6 @@ const FLY_SPEED = 28;
 const GLIDE_DRAG = 0.992;
 const CLIMB_SPEED = 8;
 
-// ========== SCENE SETUP ==========
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x1a120c);
 scene.fog = new THREE.FogExp2(0x2a1c14, 0.012);
@@ -103,7 +101,6 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
 
-// Lights
 const hemi = new THREE.HemisphereLight(0xffe0b0, 0x1a1008, 0.55);
 scene.add(hemi);
 
@@ -121,13 +118,8 @@ const point = new THREE.PointLight(0xff4400, 1.2, 40);
 point.position.set(0, 8, 0);
 scene.add(point);
 
-// ========== GROUND + RUINS ==========
 const groundGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 64, 64);
-const groundMat = new THREE.MeshStandardMaterial({ 
-  color: 0x3a2a1a, 
-  roughness: 0.95,
-  metalness: 0.05
-});
+const groundMat = new THREE.MeshStandardMaterial({ color: 0x3a2a1a, roughness: 0.95, metalness: 0.05 });
 const ground = new THREE.Mesh(groundGeo, groundMat);
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
@@ -159,10 +151,7 @@ for (let i = 0; i < 35; i++) {
   const x = (Math.random() - 0.5) * WORLD_SIZE * 0.85;
   const z = (Math.random() - 0.5) * WORLD_SIZE * 0.85;
   if (Math.hypot(x, z) < 25) continue;
-  const w = 4 + Math.random() * 10;
-  const h = 6 + Math.random() * 18;
-  const d = 3 + Math.random() * 8;
-  addRuin(x, z, w, h, d);
+  addRuin(x, z, 4 + Math.random() * 10, 6 + Math.random() * 18, 3 + Math.random() * 8);
 }
 
 addRuin(0, -60, 18, 4, 12, 0x2a1510);
@@ -176,17 +165,11 @@ gateLight.position.set(0, 12, -60);
 scene.add(gateLight);
 
 const gateGeo = new THREE.PlaneGeometry(10, 16);
-const gateMat = new THREE.MeshBasicMaterial({ 
-  color: 0xff3300, 
-  transparent: true, 
-  opacity: 0.45,
-  side: THREE.DoubleSide
-});
+const gateMat = new THREE.MeshBasicMaterial({ color: 0xff3300, transparent: true, opacity: 0.45, side: THREE.DoubleSide });
 const gatePlane = new THREE.Mesh(gateGeo, gateMat);
 gatePlane.position.set(0, 12, -60);
 scene.add(gatePlane);
 
-// ========== PLAYER ==========
 const player = {
   position: new THREE.Vector3(0, 5, 15),
   velocity: new THREE.Vector3(),
@@ -201,7 +184,6 @@ const player = {
 let playerMesh = null;
 const loader = new GLTFLoader();
 
-// Helper: turn any loaded model into a properly sized & centered object
 function prepareModel(gltfScene, targetHeight = 1.8) {
   const box = new THREE.Box3().setFromObject(gltfScene);
   const size = new THREE.Vector3();
@@ -209,35 +191,26 @@ function prepareModel(gltfScene, targetHeight = 1.8) {
   const center = new THREE.Vector3();
   box.getCenter(center);
 
-  // Move model so its bottom is at y=0 and centered on XZ
   gltfScene.position.x -= center.x;
   gltfScene.position.z -= center.z;
   gltfScene.position.y -= box.min.y;
 
-  // Scale to desired height
   const scale = targetHeight / (size.y || 1);
   gltfScene.scale.setScalar(scale);
 
-  // Force every mesh visible + shadows
   gltfScene.traverse(c => {
     if (c.isMesh) {
       c.castShadow = true;
       c.receiveShadow = true;
       c.visible = true;
       if (c.material) {
-        if (Array.isArray(c.material)) {
-          c.material.forEach(m => {
-            m.transparent = false;
-            m.opacity = 1;
-            m.side = THREE.FrontSide;
-            m.needsUpdate = true;
-          });
-        } else {
-          c.material.transparent = false;
-          c.material.opacity = 1;
-          c.material.side = THREE.FrontSide;
-          c.material.needsUpdate = true;
-        }
+        const mats = Array.isArray(c.material) ? c.material : [c.material];
+        mats.forEach(m => {
+          m.transparent = false;
+          m.opacity = 1;
+          m.side = THREE.FrontSide;
+          m.needsUpdate = true;
+        });
       }
     }
   });
@@ -263,8 +236,7 @@ function createPlaceholder(name, color, size = 1) {
   ctx.textAlign = 'center';
   ctx.fillText(name, 128, 42);
   const tex = new THREE.CanvasTexture(canvas);
-  const labelMat = new THREE.SpriteMaterial({ map: tex });
-  const label = new THREE.Sprite(labelMat);
+  const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex }));
   label.scale.set(2.5, 0.6, 1);
   label.position.y = size * 1.2;
   group.add(label);
@@ -272,20 +244,31 @@ function createPlaceholder(name, color, size = 1) {
   return group;
 }
 
-// Load player
-loader.load('player.glb', (gltf) => {
-  console.log('%c✓ player.glb loaded successfully', 'color: #4f4');
-  if (playerMesh) scene.remove(playerMesh);
-  playerMesh = prepareModel(gltf.scene, 1.8);
-  scene.add(playerMesh);
-}, undefined, (err) => {
-  console.warn('player.glb failed, using placeholder', err);
-  if (playerMesh) scene.remove(playerMesh);
-  playerMesh = createPlaceholder('PLAYER', 0x4488ff, 1);
-  scene.add(playerMesh);
-});
+// ---- PLAYER LOAD (with full error) ----
+console.log('Trying to load player.glb ...');
+loader.load(
+  'player.glb',
+  (gltf) => {
+    console.log('%c✓ player.glb LOADED OK', 'color:#0f0; font-weight:bold');
+    console.log('Scene children:', gltf.scene.children.length);
+    if (playerMesh) scene.remove(playerMesh);
+    playerMesh = prepareModel(gltf.scene, 1.8);
+    scene.add(playerMesh);
+  },
+  (progress) => {
+    // optional progress
+  },
+  (error) => {
+    console.error('%c✗ player.glb FAILED', 'color:#f00; font-weight:bold');
+    console.error(error);
+    console.error('Full error object:', error);
+    if (playerMesh) scene.remove(playerMesh);
+    playerMesh = createPlaceholder('PLAYER', 0x4488ff, 1);
+    scene.add(playerMesh);
+  }
+);
 
-// ========== MONSTERS ==========
+// ---- MONSTERS ----
 const monsters = [];
 
 function spawnMonster(x, z) {
@@ -293,19 +276,18 @@ function spawnMonster(x, z) {
   placeholder.position.set(x, 0.8, z);
   scene.add(placeholder);
 
-  const entry = { mesh: placeholder, hp: 40, pos: new THREE.Vector3(x, 0.8, z), isPlaceholder: true };
+  const entry = { mesh: placeholder, hp: 40, isPlaceholder: true };
   monsters.push(entry);
 
   loader.load('monster.glb', (gltf) => {
-    console.log('%c✓ monster.glb loaded', 'color: #4f4');
     scene.remove(placeholder);
-    const real = prepareModel(gltf.scene, 2.2); // monsters a bit bigger
+    const real = prepareModel(gltf.scene, 2.2);
     real.position.set(x, 0, z);
     scene.add(real);
     entry.mesh = real;
     entry.isPlaceholder = false;
   }, undefined, (err) => {
-    console.warn('monster.glb failed for one spawn', err);
+    console.warn('One monster.glb failed', err);
   });
 }
 
@@ -315,13 +297,11 @@ for (let i = 0; i < 12; i++) {
   spawnMonster(Math.cos(angle) * r, Math.sin(angle) * r);
 }
 
-// ========== CONTROLS ==========
+// ---- CONTROLS ----
 const keys = {};
 const controls = new PointerLockControls(camera, document.body);
 
-document.addEventListener('click', () => {
-  if (!controls.isLocked) controls.lock();
-});
+document.addEventListener('click', () => { if (!controls.isLocked) controls.lock(); });
 document.addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyF') toggleFly(); });
 document.addEventListener('keyup', e => { keys[e.code] = false; });
 
@@ -347,7 +327,6 @@ document.addEventListener('mousedown', e => {
   bolts.push(bolt);
 });
 
-// ========== PHYSICS ==========
 const clock = new THREE.Clock();
 const raycaster = new THREE.Raycaster();
 
@@ -436,12 +415,10 @@ function updatePlayer(dt) {
   player.position.x = THREE.MathUtils.clamp(player.position.x, -WORLD_SIZE/2+5, WORLD_SIZE/2-5);
   player.position.z = THREE.MathUtils.clamp(player.position.z, -WORLD_SIZE/2+5, WORLD_SIZE/2-5);
 
-  // Camera follow
   const idealOffset = new THREE.Vector3(0, 2.2, 6);
   idealOffset.applyQuaternion(camera.quaternion);
   idealOffset.y = 2.2;
-  const targetCam = player.position.clone().add(idealOffset);
-  camera.position.lerp(targetCam, 1 - Math.pow(0.001, dt));
+  camera.position.lerp(player.position.clone().add(idealOffset), 1 - Math.pow(0.001, dt));
 
   if (playerMesh) {
     playerMesh.position.copy(player.position);
@@ -469,9 +446,7 @@ function updateBolts(dt) {
         m.hp -= 20;
         scene.remove(b);
         bolts.splice(i, 1);
-        if (m.hp <= 0) {
-          scene.remove(m.mesh);
-        }
+        if (m.hp <= 0) scene.remove(m.mesh);
         break;
       }
     }
@@ -491,7 +466,6 @@ function updateMonsters(dt) {
   }
 }
 
-// ========== STORY ==========
 const storyLines = [
   "Year 2038. London burns. The Hellgate opened and the demons poured through.",
   "You are one of the last survivors still fighting from the ruins.",
@@ -512,27 +486,22 @@ function showStory() {
   }
 }
 
-// ========== AUDIO ==========
 const audio = new Audio();
 audio.loop = true;
 audio.volume = 0.35;
 audio.src = 'music.mp3';
 document.addEventListener('click', () => { audio.play().catch(()=>{}); }, { once: true });
 
-// ========== MAIN LOOP ==========
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
-
   if (controls.isLocked) {
     updatePlayer(dt);
     updateBolts(dt);
     updateMonsters(dt);
   }
-
   gateMat.opacity = 0.35 + Math.sin(Date.now() * 0.003) * 0.15;
   gateLight.intensity = 2.5 + Math.sin(Date.now() * 0.004) * 1.2;
-
   renderer.render(scene, camera);
 }
 
@@ -546,7 +515,7 @@ document.getElementById('loading').classList.add('hidden');
 showStory();
 animate();
 
-console.log('%cHellgate ready – models will auto-scale when loaded', 'color:#ff8800; font-size:14px');
+console.log('%cHellgate ready – watch console for player.glb status', 'color:#ff8800');
 </script>
 </body>
 </html>
