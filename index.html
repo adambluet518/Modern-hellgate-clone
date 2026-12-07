@@ -133,7 +133,6 @@ ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);
 
-// Simple height variation
 const pos = ground.geometry.attributes.position;
 for (let i = 0; i < pos.count; i++) {
   const x = pos.getX(i), z = pos.getZ(i);
@@ -142,7 +141,6 @@ for (let i = 0; i < pos.count; i++) {
 pos.needsUpdate = true;
 ground.geometry.computeVertexNormals();
 
-// Ruined buildings / walls (climbable)
 const ruins = [];
 function addRuin(x, z, w, h, d, color = 0x4a3a2a) {
   const geo = new THREE.BoxGeometry(w, h, d);
@@ -157,7 +155,6 @@ function addRuin(x, z, w, h, d, color = 0x4a3a2a) {
   return mesh;
 }
 
-// Scattered ruins
 for (let i = 0; i < 35; i++) {
   const x = (Math.random() - 0.5) * WORLD_SIZE * 0.85;
   const z = (Math.random() - 0.5) * WORLD_SIZE * 0.85;
@@ -168,14 +165,12 @@ for (let i = 0; i < 35; i++) {
   addRuin(x, z, w, h, d);
 }
 
-// Central Hellgate structure (placeholder)
-const gateBase = addRuin(0, -60, 18, 4, 12, 0x2a1510);
-const gatePillarL = addRuin(-7, -60, 3, 22, 3, 0x1a0a05);
-const gatePillarR = addRuin(7, -60, 3, 22, 3, 0x1a0a05);
+addRuin(0, -60, 18, 4, 12, 0x2a1510);
+addRuin(-7, -60, 3, 22, 3, 0x1a0a05);
+addRuin(7, -60, 3, 22, 3, 0x1a0a05);
 const gateTop = addRuin(0, -60, 18, 3, 3, 0x3a2010);
 gateTop.position.y = 22;
 
-// Hellgate glow
 const gateLight = new THREE.PointLight(0xff2200, 3, 50);
 gateLight.position.set(0, 12, -60);
 scene.add(gateLight);
@@ -206,6 +201,50 @@ const player = {
 let playerMesh = null;
 const loader = new GLTFLoader();
 
+// Helper: turn any loaded model into a properly sized & centered object
+function prepareModel(gltfScene, targetHeight = 1.8) {
+  const box = new THREE.Box3().setFromObject(gltfScene);
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  const center = new THREE.Vector3();
+  box.getCenter(center);
+
+  // Move model so its bottom is at y=0 and centered on XZ
+  gltfScene.position.x -= center.x;
+  gltfScene.position.z -= center.z;
+  gltfScene.position.y -= box.min.y;
+
+  // Scale to desired height
+  const scale = targetHeight / (size.y || 1);
+  gltfScene.scale.setScalar(scale);
+
+  // Force every mesh visible + shadows
+  gltfScene.traverse(c => {
+    if (c.isMesh) {
+      c.castShadow = true;
+      c.receiveShadow = true;
+      c.visible = true;
+      if (c.material) {
+        if (Array.isArray(c.material)) {
+          c.material.forEach(m => {
+            m.transparent = false;
+            m.opacity = 1;
+            m.side = THREE.FrontSide;
+            m.needsUpdate = true;
+          });
+        } else {
+          c.material.transparent = false;
+          c.material.opacity = 1;
+          c.material.side = THREE.FrontSide;
+          c.material.needsUpdate = true;
+        }
+      }
+    }
+  });
+
+  return gltfScene;
+}
+
 function createPlaceholder(name, color, size = 1) {
   const group = new THREE.Group();
   const geo = new THREE.BoxGeometry(size * 0.6, size * 1.6, size * 0.5);
@@ -214,7 +253,6 @@ function createPlaceholder(name, color, size = 1) {
   body.castShadow = true;
   group.add(body);
 
-  // Label
   const canvas = document.createElement('canvas');
   canvas.width = 256; canvas.height = 64;
   const ctx = canvas.getContext('2d');
@@ -234,33 +272,40 @@ function createPlaceholder(name, color, size = 1) {
   return group;
 }
 
-// Try load player model, else placeholder
+// Load player
 loader.load('player.glb', (gltf) => {
-  playerMesh = gltf.scene;
-  playerMesh.scale.set(1.1, 1.1, 1.1);
-  playerMesh.traverse(c => { if (c.isMesh) { c.castShadow = true; } });
+  console.log('%c✓ player.glb loaded successfully', 'color: #4f4');
+  if (playerMesh) scene.remove(playerMesh);
+  playerMesh = prepareModel(gltf.scene, 1.8);
   scene.add(playerMesh);
-}, undefined, () => {
+}, undefined, (err) => {
+  console.warn('player.glb failed, using placeholder', err);
+  if (playerMesh) scene.remove(playerMesh);
   playerMesh = createPlaceholder('PLAYER', 0x4488ff, 1);
   scene.add(playerMesh);
 });
 
-// ========== MONSTERS (placeholders) ==========
+// ========== MONSTERS ==========
 const monsters = [];
+
 function spawnMonster(x, z) {
-  let mesh;
+  const placeholder = createPlaceholder('MONSTER', 0xaa2222, 1.2);
+  placeholder.position.set(x, 0.8, z);
+  scene.add(placeholder);
+
+  const entry = { mesh: placeholder, hp: 40, pos: new THREE.Vector3(x, 0.8, z), isPlaceholder: true };
+  monsters.push(entry);
+
   loader.load('monster.glb', (gltf) => {
-    mesh = gltf.scene;
-    mesh.scale.set(1.3, 1.3, 1.3);
-    mesh.position.set(x, 0, z);
-    mesh.traverse(c => { if (c.isMesh) c.castShadow = true; });
-    scene.add(mesh);
-    monsters.push({ mesh, hp: 40, pos: new THREE.Vector3(x, 0, z) });
-  }, undefined, () => {
-    mesh = createPlaceholder('MONSTER', 0xaa2222, 1.2);
-    mesh.position.set(x, 0.8, z);
-    scene.add(mesh);
-    monsters.push({ mesh, hp: 40, pos: new THREE.Vector3(x, 0.8, z) });
+    console.log('%c✓ monster.glb loaded', 'color: #4f4');
+    scene.remove(placeholder);
+    const real = prepareModel(gltf.scene, 2.2); // monsters a bit bigger
+    real.position.set(x, 0, z);
+    scene.add(real);
+    entry.mesh = real;
+    entry.isPlaceholder = false;
+  }, undefined, (err) => {
+    console.warn('monster.glb failed for one spawn', err);
   });
 }
 
@@ -286,7 +331,6 @@ function toggleFly() {
   if (player.flying) player.velocity.y = Math.max(player.velocity.y, 4);
 }
 
-// Shooting
 const bolts = [];
 document.addEventListener('mousedown', e => {
   if (!controls.isLocked || e.button !== 0) return;
@@ -303,14 +347,11 @@ document.addEventListener('mousedown', e => {
   bolts.push(bolt);
 });
 
-// ========== PHYSICS / UPDATE ==========
+// ========== PHYSICS ==========
 const clock = new THREE.Clock();
 const raycaster = new THREE.Raycaster();
-const down = new THREE.Vector3(0, -1, 0);
-const forward = new THREE.Vector3();
 
 function getGroundHeight(x, z) {
-  // Approximate from plane (simple for now)
   return Math.sin(x * 0.05) * Math.cos(z * 0.04) * 1.8 + 0.2;
 }
 
@@ -325,7 +366,6 @@ function updatePlayer(dt) {
 
   if (move.lengthSq() > 0) {
     move.normalize();
-    // Camera-relative
     const camDir = new THREE.Vector3();
     camera.getWorldDirection(camDir);
     camDir.y = 0; camDir.normalize();
@@ -349,18 +389,15 @@ function updatePlayer(dt) {
     player.velocity.z *= 0.85;
   }
 
-  // Gravity / fly physics
   if (player.flying) {
     player.velocity.y *= GLIDE_DRAG;
     player.velocity.x *= GLIDE_DRAG;
     player.velocity.z *= GLIDE_DRAG;
-    // soft terminal
     if (player.velocity.y < -8) player.velocity.y = -8;
   } else {
     player.velocity.y += GRAVITY * dt;
   }
 
-  // Climbing check
   player.climbing = false;
   if (!player.flying && (keys['Space'] || keys['KeyW'])) {
     const dir = new THREE.Vector3();
@@ -376,47 +413,39 @@ function updatePlayer(dt) {
     }
   }
 
-  // Jump
   if (keys['Space'] && player.onGround && !player.flying && !player.climbing) {
     player.velocity.y = JUMP_FORCE;
     player.onGround = false;
   }
 
-  // Integrate
   player.position.addScaledVector(player.velocity, dt);
 
-  // Ground collision
   const gh = getGroundHeight(player.position.x, player.position.z);
   if (player.position.y < gh + player.height * 0.5) {
     player.position.y = gh + player.height * 0.5;
     player.velocity.y = Math.max(0, player.velocity.y);
     player.onGround = true;
-    if (player.flying) player.flying = false; // land cancels fly
-    document.getElementById('mode').textContent = 'Walk';
+    if (player.flying) {
+      player.flying = false;
+      document.getElementById('mode').textContent = 'Walk';
+    }
   } else {
     player.onGround = false;
   }
 
-  // Keep in world
   player.position.x = THREE.MathUtils.clamp(player.position.x, -WORLD_SIZE/2+5, WORLD_SIZE/2-5);
   player.position.z = THREE.MathUtils.clamp(player.position.z, -WORLD_SIZE/2+5, WORLD_SIZE/2-5);
 
-  // Camera follow (third person-ish)
+  // Camera follow
   const idealOffset = new THREE.Vector3(0, 2.2, 6);
   idealOffset.applyQuaternion(camera.quaternion);
   idealOffset.y = 2.2;
   const targetCam = player.position.clone().add(idealOffset);
   camera.position.lerp(targetCam, 1 - Math.pow(0.001, dt));
 
-  // Keep looking roughly at player height
-  const lookAt = player.position.clone();
-  lookAt.y += 1.2;
-  // (PointerLock already handles rotation)
-
   if (playerMesh) {
     playerMesh.position.copy(player.position);
     playerMesh.position.y -= player.height * 0.45;
-    // face movement
     if (player.velocity.lengthSq() > 0.5) {
       const angle = Math.atan2(player.velocity.x, player.velocity.z);
       playerMesh.rotation.y = THREE.MathUtils.lerp(playerMesh.rotation.y, angle, 0.15);
@@ -434,10 +463,9 @@ function updateBolts(dt) {
       bolts.splice(i, 1);
       continue;
     }
-    // hit monsters
     for (const m of monsters) {
       if (m.hp <= 0) continue;
-      if (b.position.distanceTo(m.mesh.position) < 1.8) {
+      if (b.position.distanceTo(m.mesh.position) < 2.2) {
         m.hp -= 20;
         scene.remove(b);
         bolts.splice(i, 1);
@@ -484,13 +512,10 @@ function showStory() {
   }
 }
 
-// ========== AUDIO (optional) ==========
+// ========== AUDIO ==========
 const audio = new Audio();
 audio.loop = true;
 audio.volume = 0.35;
-['music.mp3', 'music.ogg', 'music.mp4', 'bgm.mp3'].forEach(src => {
-  // try common names – browser will only play the first that exists
-});
 audio.src = 'music.mp3';
 document.addEventListener('click', () => { audio.play().catch(()=>{}); }, { once: true });
 
@@ -505,14 +530,12 @@ function animate() {
     updateMonsters(dt);
   }
 
-  // Gate pulse
   gateMat.opacity = 0.35 + Math.sin(Date.now() * 0.003) * 0.15;
   gateLight.intensity = 2.5 + Math.sin(Date.now() * 0.004) * 1.2;
 
   renderer.render(scene, camera);
 }
 
-// Start
 window.addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -523,8 +546,7 @@ document.getElementById('loading').classList.add('hidden');
 showStory();
 animate();
 
-console.log('%cHellgate ready', 'color:#ff8800; font-size:14px');
-console.log('Drop player.glb, monster.glb, music.mp3 next to index.html to replace placeholders');
+console.log('%cHellgate ready – models will auto-scale when loaded', 'color:#ff8800; font-size:14px');
 </script>
 </body>
 </html>
